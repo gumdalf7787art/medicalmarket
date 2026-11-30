@@ -11,7 +11,7 @@ import {onRequestPost as savePhoto} from '../functions/api/cloud/image.js';
 import {mac} from '../server/cloud.js';
 import {createHash} from 'node:crypto';
 const sqlite=new DatabaseSync(':memory:');
-const DB={async batch(statements){return statements.map(statement=>statement.run());},prepare(sql){let args=[];return {bind(...values){args=values;return this;},first(){return sqlite.prepare(sql).get(...args);},all(){return {results:sqlite.prepare(sql).all(...args)};},run(){return {meta:sqlite.prepare(sql).run(...args)};}};}};
+const DB={async batch(statements){return statements.map(statement=>/^\s*SELECT/i.test(statement.sql)?statement.all():statement.run());},prepare(sql){let args=[];return {sql,bind(...values){args=values;return this;},first(){return sqlite.prepare(sql).get(...args);},all(){return {results:sqlite.prepare(sql).all(...args)};},run(){return {meta:sqlite.prepare(sql).run(...args)};}};}};
 sqlite.exec('CREATE TABLE mm_products(id TEXT PRIMARY KEY,published INTEGER,deleted INTEGER,payload TEXT,revision INTEGER DEFAULT 1,updated_at TEXT)');
 sqlite.prepare('INSERT INTO mm_products(id,published,deleted,payload) VALUES(?,1,0,?)').run('p1',JSON.stringify({name:'초음파',model:'V7',image:'assets/test.jpg',gallery:['assets/test.jpg','assets/side.jpg','assets/back.jpg','assets/extra.jpg'],descriptionHtml:'<p><img src="/media/detail.webp"></p>'}));
 const env={DB,GUIDE_PUBLISH_TOKEN:'test-only',ADMIN_PASSWORD:'local-test-admin-password'};

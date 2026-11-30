@@ -7,6 +7,8 @@ export async function initialize(db){
     summary TEXT NOT NULL, body TEXT NOT NULL, images TEXT NOT NULL,
     published INTEGER NOT NULL, revision INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL,
     first_published TEXT)`).run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS mm_guides_product_visibility ON mm_guides(product_id,published)').run();
+  await db.prepare('CREATE INDEX IF NOT EXISTS mm_guides_public_order ON mm_guides(published,updated DESC,slug)').run();
 }
 const source=` FROM mm_guides g JOIN mm_products p ON p.id=g.product_id WHERE p.published=1 AND p.deleted=0`;
 const imageAddress=url=>typeof url==='string'&&/^(https:\/\/[^\s"<>]+|assets\/[\w./%-]+|\/media\/[\w.-]+)$/.test(url)&&!url.includes('..');
@@ -37,15 +39,15 @@ function guideWithPhotos(row){
   return {...guide,images:JSON.stringify(photos.slice(0,4))};
 }
 
-const columns=`g.*,json_extract(p.payload,'$.name') name,json_extract(p.payload,'$.model') model,p.payload product_payload`;
-const matching=admin=>source+(admin?'':' AND g.published=1')+` AND instr(lower(g.title||' '||g.summary||' '||json_extract(p.payload,'$.name')||' '||coalesce(json_extract(p.payload,'$.model'),'')),lower(?))>0`;
+const columns=`g.*,json_extract(p.payload,'$.name') name,json_extract(p.payload,'$.model') model,json_object('image',json_extract(p.payload,'$.image'),'gallery',json_extract(p.payload,'$.gallery')) product_payload`;
+const matching=(admin,q)=>source+(admin?'':' AND g.published=1')+(q?` AND instr(lower(g.title||' '||g.summary||' '||json_extract(p.payload,'$.name')||' '||coalesce(json_extract(p.payload,'$.model'),'')),lower(?))>0`:'');
 export async function guidePageCount(db,q=''){
-  const row=await db.prepare('SELECT COUNT(*) AS total'+matching(false)).bind(q).first();
+  const row=await db.prepare('SELECT COUNT(*) AS total'+matching(false,q)).bind(...(q?[q]:[])).first();
   return Math.ceil(row.total/20);
 }
 export async function list(db,q='',page=1,admin=false){
-  const condition=matching(admin);
-  return (await db.prepare('SELECT '+columns.replace('g.*','g.slug,g.title,g.summary,g.images,g.published,g.updated')+condition+' ORDER BY g.updated DESC,g.slug LIMIT 21 OFFSET ?').bind(q,(page-1)*20).all()).results.map(guideWithPhotos);
+  const condition=matching(admin,q);
+  return (await db.prepare('SELECT '+columns.replace('g.*','g.slug,g.title,g.summary,g.images,g.published,g.updated')+condition+' ORDER BY g.updated DESC,g.slug LIMIT 21 OFFSET ?').bind(...(q?[q]:[]),(page-1)*20).all()).results.map(guideWithPhotos);
 }
 export async function read(db,slug,admin=false){
   return guideWithPhotos(await db.prepare('SELECT '+columns+source+' AND g.slug=?'+(admin?'':' AND g.published=1')).bind(slug).first());

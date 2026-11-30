@@ -6,3 +6,5 @@ import './app.css';
 import './auth.css';
 import './member.css';
 import 'virtual:medicalmarket-domain';
+import {installGuideNavigation} from '../shared/guide-navigation.js';
+installGuideNavigation();

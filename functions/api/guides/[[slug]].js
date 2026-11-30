@@ -14,7 +14,7 @@ async function authorize(request,env,write){
 export const onRequestGet=safeHandler(async({request,env,params})=>{
   const query=new URL(request.url).searchParams,admin=query.get('admin')==='1';
   if(admin)await authorize(request,env,false);
-  await initialize(env.DB);
+  if(admin)await initialize(env.DB);
   const slug=params.slug?.[0];
   if(slug){
     const guide=await read(env.DB,slug,admin);

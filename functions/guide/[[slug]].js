@@ -1,6 +1,7 @@
-import {initialize,list,read,origin,guidePageCount} from '../../server/guides.js';
+import {list,read,origin,guidePageCount} from '../../server/guides.js';
 import {guideBodyBlocks} from '../../shared/guide-body-blocks.js';
 import {guideProductLabel} from '../../shared/guide-product-label.js';
+import {installGuideNavigation} from '../../shared/guide-navigation.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const picture=url=>new URL(url,origin+'/').href;
 const style=`*{box-sizing:border-box}body{margin:0;color:#192b42;font:17px/1.8 system-ui,sans-serif}header,main{max-width:920px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dde3ea}header img{width:138px;display:block}a{color:#174f88}h1{font-size:clamp(28px,5vw,44px);line-height:1.3}h2{font-size:24px}article{max-width:760px;margin:auto}article img{max-width:100%;max-height:540px;object-fit:contain}p{white-space:pre-line}small,time{color:#556675}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:20px;margin-block:24px}.card{border:1px solid #dde3ea;border-radius:12px;padding:18px;text-decoration:none}.card img{width:100%;height:180px;object-fit:contain}input,button,.cta{font:inherit;padding:8px 12px;border:1px solid #bccada;border-radius:6px}.cta,button{background:#174f88;color:white}.cta{display:inline-block;text-decoration:none;margin:20px 0}.guide-product-link{margin:28px 0 20px}.guide-product-link small{display:block;font-weight:700}.guide-product-link .cta{margin:6px 0 0;overflow-wrap:anywhere}nav a{margin-right:18px}`;
@@ -43,10 +44,9 @@ function guideCard(guide){
   return `<a class="card" href="/guide/${esc(guide.slug)}"><div class="guide-cover">${cover}</div><div class="guide-copy">${guide.model?'<small>'+esc(guide.model)+'</small>':''}<h2>${esc(guide.title)}</h2><p>${esc(guide.summary)}</p><span class="guide-more">글 보기 <span aria-hidden="true">→</span></span></div></a>`;
 }
 function page({title,summary,url,html,data,image,noindex,status=200,index=false}){
-  return new Response(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | 메디컬마켓</title><meta name="description" content="${esc(summary)}"><link rel="canonical" href="${esc(url)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(summary)}"><meta property="og:url" content="${esc(url)}"><meta property="og:type" content="${data?'article':'website'}">${image?'<meta property="og:image" content="'+esc(image)+'">':''}${noindex?'<meta name="robots" content="noindex,follow">':''}${data?'<script type="application/ld+json">'+JSON.stringify(data).replace(/</g,'\\u003c')+'</script>':''}<style>${style}${index?indexStyle:''}</style></head><body${index?' class="guide-index"':''}><header><a href="/"><img src="/assets/brand/medicalmarket-logo.png" alt="메디컬마켓"></a><a href="/guide">제품 안내</a></header><main>${html}</main></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
+  return new Response(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | 메디컬마켓</title><meta name="description" content="${esc(summary)}"><link rel="canonical" href="${esc(url)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(summary)}"><meta property="og:url" content="${esc(url)}"><meta property="og:type" content="${data?'article':'website'}">${image?'<meta property="og:image" content="'+esc(image)+'">':''}${noindex?'<meta name="robots" content="noindex,follow">':''}${data?'<script type="application/ld+json">'+JSON.stringify(data).replace(/</g,'\\u003c')+'</script>':''}<style>${style}${index?indexStyle:''}</style></head><body${index?' class="guide-index"':''}><header><a href="/"><img src="/assets/brand/medicalmarket-logo.png" alt="메디컬마켓"></a><a href="/guide">제품 안내</a></header><main>${html}</main><script>(${installGuideNavigation.toString()})();</script></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
 }
-export async function onRequestGet({request,env,params}){
-  await initialize(env.DB);
+async function renderGuide({request,env,params}){
   const parts=params.slug||[],slug=parts[0],base=origin+'/guide';
   if(slug){
     const g=parts.length===1&&await read(env.DB,slug);
@@ -78,4 +78,27 @@ export async function onRequestGet({request,env,params}){
     ${cards?'<div class="cards">'+cards+'</div>':'<p class="guide-empty">'+(q?'검색 결과가 없습니다.':'등록된 제품 안내 글이 없습니다.')+'</p>'}
     ${pages?'<nav class="guide-pages" aria-label="목록 페이지">'+pages+'</nav>':''}
   `});
+}
+
+// Only public, successful HTML is cached. Authenticated API responses are separate.
+export async function onRequestGet(context){
+  const {request}=context,url=new URL(request.url);
+  const keyUrl=new URL(url.origin+url.pathname);
+  keyUrl.searchParams.set('q',(url.searchParams.get('q')||'').trim().slice(0,100));
+  keyUrl.searchParams.set('page',String(Math.max(1,parseInt(url.searchParams.get('page'))||1)));
+  keyUrl.searchParams.set('_guide_cache','20261130');
+  const key=new Request(keyUrl),cache=globalThis.caches?.default;
+  try{const hit=await cache?.match(key);if(hit)return hit;}catch{/* Cache failure must not break public pages. */}
+  try{
+    const response=await renderGuide(context);
+    if(response.status===200){
+      response.headers.set('Cache-Control','public, max-age=0, s-maxage=60');
+      if(cache&&context.waitUntil)context.waitUntil(cache.put(key,response.clone()).catch(()=>{}));
+    }
+    return response;
+  }catch(error){
+    console.error('guide-render-failed',error);
+    const response=page({title:'제품 안내를 불러오는 중입니다',summary:'잠시 후 다시 시도해 주세요.',url:origin+'/guide',status:503,noindex:true,html:'<h1>잠시 연결이 지연되고 있습니다</h1><p>제품 안내를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p><a class="cta" href="'+esc(url.pathname+url.search)+'">다시 시도</a> <a href="/">홈으로</a>'});
+    response.headers.set('Retry-After','10');return response;
+  }
 }
