@@ -1,7 +1,6 @@
 import {list,read,origin,guidePageCount} from '../../server/guides.js';
 import {guideBodyBlocks} from '../../shared/guide-body-blocks.js';
 import {guideProductLabel} from '../../shared/guide-product-label.js';
-import {installGuideNavigation} from '../../shared/guide-navigation.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const picture=url=>new URL(url,origin+'/').href;
 const style=`*{box-sizing:border-box}body{margin:0;color:#192b42;font:17px/1.8 system-ui,sans-serif}header,main{max-width:920px;margin:auto;padding:24px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #dde3ea}header img{width:138px;display:block}a{color:#174f88}h1{font-size:clamp(28px,5vw,44px);line-height:1.3}h2{font-size:24px}article{max-width:760px;margin:auto}article img{max-width:100%;max-height:540px;object-fit:contain}p{white-space:pre-line}small,time{color:#556675}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:20px;margin-block:24px}.card{border:1px solid #dde3ea;border-radius:12px;padding:18px;text-decoration:none}.card img{width:100%;height:180px;object-fit:contain}input,button,.cta{font:inherit;padding:8px 12px;border:1px solid #bccada;border-radius:6px}.cta,button{background:#174f88;color:white}.cta{display:inline-block;text-decoration:none;margin:20px 0}.guide-product-link{margin:28px 0 20px}.guide-product-link small{display:block;font-weight:700}.guide-product-link .cta{margin:6px 0 0;overflow-wrap:anywhere}nav a{margin-right:18px}`;
@@ -44,7 +43,7 @@ function guideCard(guide){
   return `<a class="card" href="/guide/${esc(guide.slug)}"><div class="guide-cover">${cover}</div><div class="guide-copy">${guide.model?'<small>'+esc(guide.model)+'</small>':''}<h2>${esc(guide.title)}</h2><p>${esc(guide.summary)}</p><span class="guide-more">글 보기 <span aria-hidden="true">→</span></span></div></a>`;
 }
 function page({title,summary,url,html,data,image,noindex,status=200,index=false}){
-  return new Response(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | 메디컬마켓</title><meta name="description" content="${esc(summary)}"><link rel="canonical" href="${esc(url)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(summary)}"><meta property="og:url" content="${esc(url)}"><meta property="og:type" content="${data?'article':'website'}">${image?'<meta property="og:image" content="'+esc(image)+'">':''}${noindex?'<meta name="robots" content="noindex,follow">':''}${data?'<script type="application/ld+json">'+JSON.stringify(data).replace(/</g,'\\u003c')+'</script>':''}<style>${style}${index?indexStyle:''}</style></head><body${index?' class="guide-index"':''}><header><a href="/"><img src="/assets/brand/medicalmarket-logo.png" alt="메디컬마켓"></a><a href="/guide">제품 안내</a></header><main>${html}</main><script>(${installGuideNavigation.toString()})();</script></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
+  return new Response(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | 메디컬마켓</title><meta name="description" content="${esc(summary)}"><link rel="canonical" href="${esc(url)}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(summary)}"><meta property="og:url" content="${esc(url)}"><meta property="og:type" content="${data?'article':'website'}">${image?'<meta property="og:image" content="'+esc(image)+'">':''}${noindex?'<meta name="robots" content="noindex,follow">':''}${data?'<script type="application/ld+json">'+JSON.stringify(data).replace(/</g,'\\u003c')+'</script>':''}<style>${style}${index?indexStyle:''}</style></head><body${index?' class="guide-index"':''}><header><a href="/"><img src="/assets/brand/medicalmarket-logo.png" alt="메디컬마켓"></a><a href="/guide">제품 안내</a></header><main>${html}</main><script type="module" src="/assets/js/guide-navigation.js?v=20261130"></script></body></html>`,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
 }
 async function renderGuide({request,env,params}){
   const parts=params.slug||[],slug=parts[0],base=origin+'/guide';
@@ -86,7 +85,7 @@ export async function onRequestGet(context){
   const keyUrl=new URL(url.origin+url.pathname);
   keyUrl.searchParams.set('q',(url.searchParams.get('q')||'').trim().slice(0,100));
   keyUrl.searchParams.set('page',String(Math.max(1,parseInt(url.searchParams.get('page'))||1)));
-  keyUrl.searchParams.set('_guide_cache','20261130');
+  keyUrl.searchParams.set('_guide_cache','20261130b');
   const key=new Request(keyUrl),cache=globalThis.caches?.default;
   try{const hit=await cache?.match(key);if(hit)return hit;}catch{/* Cache failure must not break public pages. */}
   try{

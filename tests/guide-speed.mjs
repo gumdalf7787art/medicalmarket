@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {JSDOM} from 'jsdom';
 import {initialize,list,guidePageCount} from '../server/guides.js';
 import {onRequestGet} from '../functions/guide/[[slug]].js';
-import {installGuideNavigation} from '../shared/guide-navigation.js';
+import {installGuideNavigation} from '../assets/js/guide-navigation.js';
 const sqlite=new DatabaseSync(':memory:'),queries=[];
 const DB={prepare(sql){queries.push(sql);let args=[];return {bind(...a){args=a;return this;},run(){return sqlite.prepare(sql).run(...args);},first(){return sqlite.prepare(sql).get(...args);},all(){return {results:sqlite.prepare(sql).all(...args)};}};}};
 await initialize(DB);

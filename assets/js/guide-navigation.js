@@ -27,3 +27,5 @@ export function installGuideNavigation(){
   });
   window.addEventListener('pageshow',clear);
 }
+
+if(typeof window!=='undefined')installGuideNavigation();
