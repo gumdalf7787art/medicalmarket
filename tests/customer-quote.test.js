@@ -53,7 +53,7 @@ test('quote preview data is private; final send registers PDF and sends one mock
   const again=await invoke(member,'member','admin/'+id,{action:'publish-send'},oc);assert.equal(again.status,200);assert.equal(sends,1);
 
   env.QUOTE_REQUEST_NOTIFICATION_EMAILS='first@example.test,second@example.test';
-  const requestData={productId:'p1',qty:2,profile:contact,consent:true,memo:'설치 일정 확인 부탁드립니다.'};
+  const requestData={productId:'p1',qty:2,profile:contact,consent:true,memo:'설치 일정 확인 부탁드립니다.\n<오전 & 오후>'};
   const received=await invoke(member,'member','requests',requestData,bc);
   assert.equal(received.status,201);
   const notificationId=(await received.json()).id;
@@ -61,8 +61,13 @@ test('quote preview data is private; final send registers PDF and sends one mock
   const notification=Buffer.from(JSON.parse(raw).raw,'base64url').toString('utf8');
   const [headers,encoded]=notification.split('\r\n\r\n');
   assert.match(headers,/To: first@example.test, second@example.test/);
+  assert.ok(headers.includes(`From: =?UTF-8?B?${Buffer.from('메디컬마켓').toString('base64')}?= <sender@example.test>`));
+  assert.match(headers,/Content-Type: text\/html; charset=UTF-8/);
+  const subjectHeader=headers.match(/^Subject: (.+(?:\r\n .+)*)/m)[1];
+  const subject=[...subjectHeader.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)].map(([,value])=>Buffer.from(value,'base64').toString('utf8')).join('');
+  assert.equal(subject,'[메디컬마켓] 고객님으로부터 초음파 견적요청이 들어왔습니다.');
   const message=Buffer.from(encoded,'base64').toString('utf8');
-  for(const field of [notificationId,'초음파 (Q40)','2개',contact.hospital,'서울특별시 송파구',contact.email,contact.phone,requestData.memo])assert.ok(message.includes(field),field);
+  for(const field of [notificationId,'초음파','Q40','2개',contact.hospital,'서울특별시 송파구',contact.email,contact.phone,'설치 일정 확인 부탁드립니다.<br>&lt;오전 &amp; 오후&gt;'])assert.ok(message.includes(field),field);
   const hasEvent=(id,title)=>db.prepare('SELECT 1 AS found FROM mm_request_events WHERE request_id=? AND title=?').get(id,title)?.found;
   assert.equal(hasEvent(notificationId,'운영자 견적 접수 알림 발송'),1);
 

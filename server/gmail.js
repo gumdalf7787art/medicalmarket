@@ -23,6 +23,35 @@ const headerSafe=value=>String(value??'').replace(/[\r\n]+/g,' ').trim().slice(0
 const b64Large=bytes=>{let out='';for(let i=0;i<bytes.length;i+=12288)out+=btoa(String.fromCharCode(...bytes.subarray(i,i+12288)));return out;};
 const wrapBase64=value=>value.match(/.{1,76}/g)?.join('\r\n')||'';
 
+const brandSender=email=>`=?UTF-8?B?${b64(enc.encode('메디컬마켓'))}?= <${email}>`;
+function encodeSubject(value){
+  const words=[];
+  let chunk='',bytes=0;
+  for(const char of value.replace(/[\r\n]+/g,' ')){
+    const size=enc.encode(char).length;
+    if(bytes+size>42){words.push(chunk);chunk='';bytes=0;}
+    chunk+=char;
+    bytes+=size;
+  }
+  if(chunk)words.push(chunk);
+  return words.map(word=>`=?UTF-8?B?${b64(enc.encode(word))}?=`).join('\r\n ');
+}
+
+function quoteNotificationHtml(id,{product,qty,profile,memo,requesterName}){
+  const fields=[['요청자',requesterName],['병원명',profile.hospital],['병원지역',profile.province+' '+profile.district],['견적 수신 이메일',profile.email],['연락처',profile.phone]];
+  const rows=fields.map(([label,value])=>`<tr><th scope="row" align="left" valign="top" style="padding:10px 12px 10px 0;border-bottom:1px solid #e3ebf2;color:#425870;font-size:16px;">${label}</th><td valign="top" style="padding:10px 0;border-bottom:1px solid #e3ebf2;font-size:17px;word-break:break-word;">${escapeHtml(value)}</td></tr>`).join('');
+  return `<!doctype html><html lang="ko"><body style="margin:0;background:#eef3f8;color:#142d46;font-family:Arial,'Malgun Gothic',sans-serif;font-size:17px;line-height:1.55;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" style="padding:24px 12px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#fff;border:1px solid #dbe5ef;border-radius:14px;">
+  <tr><td style="padding:24px;background:#153b63;color:#fff;border-radius:14px 14px 0 0;"><p style="margin:0;font-size:16px;">메디컬마켓</p><h1 style="margin:6px 0 0;font-size:26px;line-height:1.3;">새 견적 요청</h1></td></tr>
+  <tr><td style="padding:24px;">
+  <p style="margin:0 0 16px;font-size:14px;color:#516880;overflow-wrap:anywhere;">요청번호 ${escapeHtml(id)}</p>
+  <div style="padding:16px;background:#eef5fc;border-radius:10px;"><div style="font-size:15px;color:#375d83;">견적 요청 물품</div><strong style="font-size:21px;">${escapeHtml(product.name)}</strong><div style="font-size:17px;">${product.model?'모델 '+escapeHtml(product.model)+' · ':''}수량 ${escapeHtml(qty)}개</div></div>
+  <table width="100%" cellspacing="0" cellpadding="0" style="margin-top:12px;border-collapse:collapse;">${rows}</table>
+  <h2 style="margin:22px 0 6px;font-size:18px;">추가 요청사항</h2><p style="margin:0;overflow-wrap:anywhere;">${escapeHtml(memo||'없음').replace(/\r\n|\r|\n/g,'<br>')}</p>
+  </td></tr></table></td></tr></table></body></html>`;
+}
+
 export async function sendQuoteRequestNotification(env,id,snapshot){
   const recipients=String(env.QUOTE_REQUEST_NOTIFICATION_EMAILS||'').split(',').map(value=>value.trim()).filter(Boolean);
   if(!recipients.length)return false;
@@ -30,26 +59,16 @@ export async function sendQuoteRequestNotification(env,id,snapshot){
     throw new Error('Invalid quote notification recipient configuration');
   }
 
-  const {product,qty,profile,memo}=snapshot;
-  const body=[
-    '메디컬마켓에 새 견적 요청이 접수되었습니다.','',
-    '요청번호: '+id,
-    '견적 요청 물품: '+product.name+(product.model?' ('+product.model+')':''),
-    '요청 수량: '+qty+'개',
-    '병원명: '+profile.hospital,
-    '병원지역: '+profile.province+' '+profile.district,
-    '견적 수신 이메일: '+profile.email,
-    '연락처: '+profile.phone,
-    '', '추가 요청사항',memo||'없음'
-  ].join('\r\n');
-  const subject='=?UTF-8?B?'+b64(enc.encode('[메디컬마켓] 새 견적 요청'))+'=?=';
+  const {requesterName,product}=snapshot;
+  const subject=encodeSubject(`[메디컬마켓] ${requesterName}님으로부터 ${product.name} 견적요청이 들어왔습니다.`);
+  const html=quoteNotificationHtml(id,snapshot);
+  const access=await gmailAccess(env);
   const message=[
-    'To: '+recipients.join(', '),'Subject: '+subject,
-    'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64','',wrapBase64(b64Large(enc.encode(body)))
+    'From: '+brandSender(access.email),'To: '+recipients.join(', '),'Subject: '+subject,
+    'MIME-Version: 1.0','Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: base64','',wrapBase64(b64Large(enc.encode(html)))
   ].join('\r\n');
   const raw=b64Large(enc.encode(message)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-  const access=await gmailAccess(env);
   const response=await fetch(gmailApi+'messages/send',{
     method:'POST',headers:{Authorization:'Bearer '+access.access_token,'Content-Type':'application/json'},
     body:JSON.stringify({raw}),signal:AbortSignal.timeout(20000)
@@ -122,7 +141,7 @@ async function supplierSend(request,env,input){
  try{
   const boundary='mm-'+crypto.randomUUID();
   const encodedName=encodeURIComponent(certificateName);
-  const mime=`From: =?UTF-8?B?${b64(enc.encode('(주)피지오컴퍼니'))}?= <${access.email}>\r\nTo: ${to}\r\nSubject: =?UTF-8?B?${b64(enc.encode(subject))}?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrapBase64(b64Large(enc.encode(html)))}\r\n--${boundary}\r\nContent-Type: image/jpeg; name*=UTF-8''${encodedName}\r\nContent-Disposition: attachment; filename*=UTF-8''${encodedName}\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrapBase64(b64Large(certificateBytes))}\r\n--${boundary}--`;
+  const mime=`From: ${brandSender(access.email)}\r\nTo: ${to}\r\nSubject: =?UTF-8?B?${b64(enc.encode(subject))}?=\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrapBase64(b64Large(enc.encode(html)))}\r\n--${boundary}\r\nContent-Type: image/jpeg; name*=UTF-8''${encodedName}\r\nContent-Disposition: attachment; filename*=UTF-8''${encodedName}\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrapBase64(b64Large(certificateBytes))}\r\n--${boundary}--`;
   const raw=b64Large(enc.encode(mime)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
   const response=await fetch(gmailApi+'messages/send',{method:'POST',headers:{Authorization:'Bearer '+access.access_token,'Content-Type':'application/json'},body:JSON.stringify({raw}),signal:AbortSignal.timeout(20000)});
   if(!response.ok){await env.DB.prepare(`UPDATE ${followup?'mm_supplier_mail_followups':'mm_supplier_mail'} SET status='failed',updated_at=? WHERE ${followup?'id':'request_id'}=?`).bind(new Date().toISOString(),sendId).run();throw failure('Gmail이 발송을 거절했습니다. 연결 상태를 확인해 주세요.',502);}

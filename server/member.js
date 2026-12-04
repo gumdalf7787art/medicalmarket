@@ -95,7 +95,7 @@ export async function memberAction(context){
   const snapshot={product:{id:text(data.productId,150),name:text(product.name,200),model:text(product.model,150),maker:text(product.maker,150),image:text(product.thumbnail||product.image,2000)},qty,profile:p,memo:text(data.memo),consentAt:at};
   await env.DB.batch([env.DB.prepare('INSERT INTO mm_requests VALUES (?,?,?,0,0,?,?)').bind(rid,user.id,JSON.stringify(snapshot),at,at),env.DB.prepare('INSERT INTO mm_member_profiles VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload').bind(user.id,JSON.stringify(p)),event(env,rid,'견적 요청 접수',at)]);
   if(env.QUOTE_REQUEST_NOTIFICATION_EMAILS){
-   const notification=notifyQuoteRequest(env,rid,snapshot);
+   const notification=notifyQuoteRequest(env,rid,{...snapshot,requesterName:text(user.name,80)||p.hospital});
    if(context.waitUntil)context.waitUntil(notification);
    else await notification;
   }
