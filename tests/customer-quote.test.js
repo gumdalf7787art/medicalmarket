@@ -51,5 +51,26 @@ test('quote preview data is private; final send registers PDF and sends one mock
   const adminDownload=await invoke(member,'member','admin-pdf/'+id+'?download=1',undefined,oc);assert.match(adminDownload.headers.get('content-disposition'),/^attachment;/);
   const deniedPdf=await invoke(member,'member','admin-pdf/'+id,undefined,bc);assert.equal(deniedPdf.status,401);
   const again=await invoke(member,'member','admin/'+id,{action:'publish-send'},oc);assert.equal(again.status,200);assert.equal(sends,1);
+
+  env.QUOTE_REQUEST_NOTIFICATION_EMAILS='first@example.test,second@example.test';
+  const requestData={productId:'p1',qty:2,profile:contact,consent:true,memo:'설치 일정 확인 부탁드립니다.'};
+  const received=await invoke(member,'member','requests',requestData,bc);
+  assert.equal(received.status,201);
+  const notificationId=(await received.json()).id;
+  assert.equal(sends,2);
+  const notification=Buffer.from(JSON.parse(raw).raw,'base64url').toString('utf8');
+  const [headers,encoded]=notification.split('\r\n\r\n');
+  assert.match(headers,/To: first@example.test, second@example.test/);
+  const message=Buffer.from(encoded,'base64').toString('utf8');
+  for(const field of [notificationId,'초음파 (Q40)','2개',contact.hospital,'서울특별시 송파구',contact.email,contact.phone,requestData.memo])assert.ok(message.includes(field),field);
+  const hasEvent=(id,title)=>db.prepare('SELECT 1 AS found FROM mm_request_events WHERE request_id=? AND title=?').get(id,title)?.found;
+  assert.equal(hasEvent(notificationId,'운영자 견적 접수 알림 발송'),1);
+
+  globalThis.fetch=async()=>new Response(null,{status:503});
+  const receivedDuringOutage=await invoke(member,'member','requests',requestData,bc);
+  assert.equal(receivedDuringOutage.status,201);
+  const outageId=(await receivedDuringOutage.json()).id;
+  assert.equal(hasEvent(outageId,'견적 요청 접수'),1);
+  assert.equal(hasEvent(outageId,'운영자 견적 접수 알림 발송 실패'),1);
  }finally{globalThis.fetch=original;db.close();}
 });

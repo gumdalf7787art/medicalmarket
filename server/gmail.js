@@ -22,6 +22,41 @@ const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<
 const headerSafe=value=>String(value??'').replace(/[\r\n]+/g,' ').trim().slice(0,200);
 const b64Large=bytes=>{let out='';for(let i=0;i<bytes.length;i+=12288)out+=btoa(String.fromCharCode(...bytes.subarray(i,i+12288)));return out;};
 const wrapBase64=value=>value.match(/.{1,76}/g)?.join('\r\n')||'';
+
+export async function sendQuoteRequestNotification(env,id,snapshot){
+  const recipients=String(env.QUOTE_REQUEST_NOTIFICATION_EMAILS||'').split(',').map(value=>value.trim()).filter(Boolean);
+  if(!recipients.length)return false;
+  if(recipients.some(address=>!(/^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(address)))){
+    throw new Error('Invalid quote notification recipient configuration');
+  }
+
+  const {product,qty,profile,memo}=snapshot;
+  const body=[
+    '메디컬마켓에 새 견적 요청이 접수되었습니다.','',
+    '요청번호: '+id,
+    '견적 요청 물품: '+product.name+(product.model?' ('+product.model+')':''),
+    '요청 수량: '+qty+'개',
+    '병원명: '+profile.hospital,
+    '병원지역: '+profile.province+' '+profile.district,
+    '견적 수신 이메일: '+profile.email,
+    '연락처: '+profile.phone,
+    '', '추가 요청사항',memo||'없음'
+  ].join('\r\n');
+  const subject='=?UTF-8?B?'+b64(enc.encode('[메디컬마켓] 새 견적 요청'))+'=?=';
+  const message=[
+    'To: '+recipients.join(', '),'Subject: '+subject,
+    'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64','',wrapBase64(b64Large(enc.encode(body)))
+  ].join('\r\n');
+  const raw=b64Large(enc.encode(message)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const access=await gmailAccess(env);
+  const response=await fetch(gmailApi+'messages/send',{
+    method:'POST',headers:{Authorization:'Bearer '+access.access_token,'Content-Type':'application/json'},
+    body:JSON.stringify({raw}),signal:AbortSignal.timeout(20000)
+  });
+  if(!response.ok)throw new Error('Gmail rejected the quote notification: '+response.status);
+  return true;
+}
 export async function supplierMailSchema(env){
  await memberSchema(env);await supplierSchema(env);
  await env.DB.prepare("CREATE TABLE IF NOT EXISTS mm_supplier_mail(request_id TEXT PRIMARY KEY,supplier_id TEXT NOT NULL,recipient TEXT NOT NULL,status TEXT NOT NULL,gmail_id TEXT NOT NULL DEFAULT '',sent_at TEXT,updated_at TEXT NOT NULL)").run();

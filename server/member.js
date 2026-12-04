@@ -23,7 +23,20 @@ const adminEvent=(env,id,operator,action,at)=>env.DB.prepare('INSERT INTO mm_req
 async function record(env,id,user,admin=false){const row=await env.DB.prepare('SELECT * FROM mm_requests WHERE id=?'+(admin?'':' AND user_id=?')).bind(...(admin?[id]:[id,user.id])).first();if(!row)throw failure('요청을 찾을 수 없습니다.',404);return row;}
 function publicRequest(row){return {...JSON.parse(row.payload),id:row.id,stage:row.stage,cancelled:!!row.cancelled,createdAt:row.created_at,updatedAt:row.updated_at,hasQuote:!!row.issued_at,issuedAt:row.issued_at||null,unread:!!row.issued_at&&!row.viewed_at,...(row.supplier_reply_unread===undefined?{}:{supplierReplyUnread:Number(row.supplier_reply_unread||0)})};}
 const supplierReplyUnreadSql="(SELECT COUNT(*) FROM mm_supplier_replies sr LEFT JOIN mm_supplier_reply_seen ss ON ss.gmail_id=sr.gmail_id WHERE sr.request_id=r.id AND ss.gmail_id IS NULL) AS supplier_reply_unread";
-export async function memberAction({request,env,params}){
+async function notifyQuoteRequest(env,id,snapshot){
+ let title;
+ try{
+  const {sendQuoteRequestNotification}=await import('./gmail.js');
+  if(!await sendQuoteRequestNotification(env,id,snapshot))return;
+  title='운영자 견적 접수 알림 발송';
+ }catch{
+  title='운영자 견적 접수 알림 발송 실패';
+ }
+ try{await event(env,id,title,stamp()).run();}
+ catch{console.error('Could not record quote notification status',id,title);}
+}
+export async function memberAction(context){
+ const {request,env,params}=context;
  const path=Array.isArray(params.path)?params.path: String(params.path||'').split('/');const [action,id]=path;
  const admin=action==='admin'||action==='admin-pdf';let user;
  if(admin){await requireAdmin(request,env);user=await currentUser(request,env);}else user=await userRequired(request,env);
@@ -80,7 +93,13 @@ export async function memberAction({request,env,params}){
   const stored=await env.DB.prepare('SELECT payload FROM mm_products WHERE id=? AND published=1 AND deleted=0').bind(text(data.productId,150)).first();if(!stored)throw failure('현재 요청 가능한 제품을 선택해 주세요.',404);
   const product=JSON.parse(stored.payload),rid='REQ-'+crypto.randomUUID();
   const snapshot={product:{id:text(data.productId,150),name:text(product.name,200),model:text(product.model,150),maker:text(product.maker,150),image:text(product.thumbnail||product.image,2000)},qty,profile:p,memo:text(data.memo),consentAt:at};
-  await env.DB.batch([env.DB.prepare('INSERT INTO mm_requests VALUES (?,?,?,0,0,?,?)').bind(rid,user.id,JSON.stringify(snapshot),at,at),env.DB.prepare('INSERT INTO mm_member_profiles VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload').bind(user.id,JSON.stringify(p)),event(env,rid,'견적 요청 접수',at)]);return json({id:rid},201);
+  await env.DB.batch([env.DB.prepare('INSERT INTO mm_requests VALUES (?,?,?,0,0,?,?)').bind(rid,user.id,JSON.stringify(snapshot),at,at),env.DB.prepare('INSERT INTO mm_member_profiles VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload').bind(user.id,JSON.stringify(p)),event(env,rid,'견적 요청 접수',at)]);
+  if(env.QUOTE_REQUEST_NOTIFICATION_EMAILS){
+   const notification=notifyQuoteRequest(env,rid,snapshot);
+   if(context.waitUntil)context.waitUntil(notification);
+   else await notification;
+  }
+  return json({id:rid},201);
  }
  if(action==='cancel'&&id){await record(env,id,user);const row=await env.DB.prepare('UPDATE mm_requests SET cancelled=1,updated_at=? WHERE id=? AND user_id=? AND stage=0 AND cancelled=0 RETURNING id').bind(at,id,user.id).first();if(!row)throw failure('접수 단계의 요청만 취소할 수 있습니다.',409);await event(env,id,'고객 요청 취소',at).run();return json({ok:true});}
  if(action==='admin'&&id){
