@@ -23,7 +23,7 @@ export function installGuideNavigation(){
   document.addEventListener('submit',event=>{
     if(event.defaultPrevented)return;
     const url=new URL(event.target.action,location.href);
-    if(url.origin===location.origin&&url.pathname==='/guide')show();
+    if(url.origin===location.origin&&/^\/guide(?:\/|$)/.test(url.pathname))show();
   });
   window.addEventListener('pageshow',clear);
 }

@@ -3,6 +3,7 @@ import {discoveryPhoto} from '../../../server/discovery-photo.js';
 import {j50Id,updateJ50} from '../../../server/inbody-j50.js';
 import {productSearchSql,productSearchOrderSql} from '../../../server/product-search.js';
 import sanitizeHtml from 'sanitize-html';
+import {productGuides} from '../../../server/guide-discovery.js';
 import {productGuidePhotos} from '../../../server/guides.js';
 import {json,bodyJson,sameOrigin,authenticated,requireAdmin,schema,safeHandler,failure} from '../../../server/cloud.js';
 const imageUrl=value=> typeof value==='string'&&value.length<=2048&&(/^(https:\/\/[^\s"<>]+|assets\/[\w./%-]+|\/media\/[\w.-]+)$/.test(value))&&!value.includes('..');
@@ -33,7 +34,8 @@ export const onRequestGet=safeHandler(async({request,env})=>{
     if(row&&params.get('id')===j50Id)row=await updateJ50(env.DB,row)||await lookup.first();
     if(!row)throw failure('제품을 찾을 수 없습니다.',404);
     const product=discoveryPhoto(JSON.parse(row.payload));
-    return json({product:{...product,guidePhotos:productGuidePhotos(product),revision:row.revision}});
+    const guides=admin?[]:await productGuides(env.DB,params.get('id')).catch(()=>[]);
+    return json({product:{...product,guides,guidePhotos:productGuidePhotos(product),revision:row.revision}});
   }
   const summary=p=>({id:p.id,name:p.name,model:p.model,maker:p.maker,categoryIds:p.categoryIds,image:p.image,imageFit:p.imageFit,published:p.published,deleted:p.deleted,updatedAt:p.updatedAt,_summary:true});
   if(params.has('page')){

@@ -1,3 +1,4 @@
+import {filterHub,categorySQL,makerSQL} from './guide-discovery.js';
 import sanitizeHtml from 'sanitize-html';
 import {failure} from './cloud.js';
 export const origin='https://medicalmarket.co.kr';
@@ -39,20 +40,20 @@ function guideWithPhotos(row){
   return {...guide,images:JSON.stringify(photos.slice(0,4))};
 }
 
-const columns=`g.*,json_extract(p.payload,'$.name') name,json_extract(p.payload,'$.model') model,json_object('image',json_extract(p.payload,'$.image'),'gallery',json_extract(p.payload,'$.gallery')) product_payload`;
-const matching=(admin,q)=>source+(admin?'':' AND g.published=1')+(q?` AND instr(lower(g.title||' '||g.summary||' '||json_extract(p.payload,'$.name')||' '||coalesce(json_extract(p.payload,'$.model'),'')),lower(?))>0`:'');
-export async function guidePageCount(db,q=''){
-  const row=await db.prepare('SELECT COUNT(*) AS total'+matching(false,q)).bind(...(q?[q]:[])).first();
+const columns=`g.*,${categorySQL} AS category,${makerSQL} AS maker,json_extract(p.payload,'$.name') name,json_extract(p.payload,'$.model') model,json_object('image',json_extract(p.payload,'$.image'),'gallery',json_extract(p.payload,'$.gallery')) product_payload`;
+const matching=(admin,q)=>source+(admin?'':' AND g.published=1')+(q?` AND instr(lower(g.title||' '||g.summary||' '||json_extract(p.payload,'$.name')||' '||coalesce(json_extract(p.payload,'$.model'),'')||' '||${makerSQL}),lower(?))>0`:'');
+export async function guidePageCount(db,q='',hub=null){
+  const row=await db.prepare('SELECT COUNT(*) AS total'+matching(false,q)+filterHub(hub)).bind(...(q?[q]:[]),...(hub?[hub.key]:[])).first();
   return Math.ceil(row.total/20);
 }
-export async function list(db,q='',page=1,admin=false){
-  const condition=matching(admin,q);
-  return (await db.prepare('SELECT '+columns.replace('g.*','g.slug,g.title,g.summary,g.images,g.published,g.updated')+condition+' ORDER BY g.updated DESC,g.slug LIMIT 21 OFFSET ?').bind(...(q?[q]:[]),(page-1)*20).all()).results.map(guideWithPhotos);
+export async function list(db,q='',page=1,admin=false,hub=null){
+  const condition=matching(admin,q)+filterHub(hub);
+  return (await db.prepare('SELECT '+columns.replace('g.*','g.slug,g.title,g.summary,g.images,g.published,g.updated')+condition+' ORDER BY g.updated DESC,g.slug LIMIT 21 OFFSET ?').bind(...(q?[q]:[]),...(hub?[hub.key]:[]),(page-1)*20).all()).results.map(guideWithPhotos);
 }
 export async function read(db,slug,admin=false){
   return guideWithPhotos(await db.prepare('SELECT '+columns+source+' AND g.slug=?'+(admin?'':' AND g.published=1')).bind(slug).first());
 }
-export async function save(db,slug,input){
+export async function save(db,slug,input,automated=false){
   if(!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug))throw failure('글 주소에는 영문 소문자, 숫자, 하이픈을 사용하세요.');
   if(!input||typeof input!=='object')throw failure('글 데이터를 확인하세요.');
   const {productId,images=[],published,revision}=input;
@@ -66,9 +67,11 @@ export async function save(db,slug,input){
   const allowed=new Set(distinct([p.image,...(p.gallery||[])]));
   if(!Array.isArray(images)||images.length>4||images.some(url=>!allowed.has(url)||! /^(https:\/\/|assets\/|\/media\/)/.test(url)))throw failure('선택한 제품의 갤러리에 등록된 사진만 사용할 수 있습니다.');
   const now=new Date().toISOString(),args=[productId,...fields,JSON.stringify([...new Set(images)]),Number(published),now];
+  // One atomic write prevents simultaneous first posts from different paired machines.
+  const guard=automated?' WHERE NOT EXISTS (SELECT 1 FROM mm_guides WHERE product_id=?)':'';
   const result=revision===0
-    ?await db.prepare('INSERT OR IGNORE INTO mm_guides(product_id,title,summary,body,images,published,updated,slug,revision,created,first_published) VALUES(?,?,?,?,?,?,?,?,1,?,?)').bind(...args,slug,now,published?now:null).run()
+    ?await db.prepare('INSERT OR IGNORE INTO mm_guides(product_id,title,summary,body,images,published,updated,slug,revision,created,first_published) SELECT ?,?,?,?,?,?,?,?,1,?,?'+guard).bind(...args,slug,now,published?now:null,...(automated?[productId]:[])).run()
     :await db.prepare('UPDATE mm_guides SET product_id=?,title=?,summary=?,body=?,images=?,published=?,updated=?,first_published=coalesce(first_published,?),revision=revision+1 WHERE slug=? AND revision=?').bind(...args,published?now:null,slug,revision).run();
-  if(!result.meta.changes)throw failure('글 주소가 중복되거나 다른 곳에서 수정되었습니다. 최신 글을 다시 확인하세요.',409);
+  if(!result.meta.changes)throw failure('이 제품의 기존 글, 주소 중복 또는 버전 충돌이 있습니다. 최신 글을 다시 확인하세요.',409);
   return {slug,revision:revision+1,published,url:origin+'/guide/'+slug};
 }

@@ -2,6 +2,31 @@ import React,{useState,useEffect} from 'react';
 import {guideBodyBlocks} from '../shared/guide-body-blocks.js';
 import {guideProductLabel} from '../shared/guide-product-label.js';
 import './guide-editor.css';
+import {searchReport} from '../shared/search-performance.js';
+
+function SearchPerformance(){
+  const [report,setReport]=useState(null);
+  async function load(file){
+    if(!file)return;
+    try{setReport(searchReport(await file.text()));}catch(error){setReport({error:error.message});}
+  }
+  return <details>
+    <summary>Google 검색 실적 분석</summary>
+    <p>Search Console에서 원하는 기간의 검색 실적을 내보낸 뒤 페이지별 CSV를 선택하세요. 이 브라우저에서만 분석합니다.</p>
+    <label>페이지 CSV <input type="file" accept=".csv" onChange={e=>load(e.target.files[0])}/></label>
+    {report?.error?<p role="alert">{report.error}</p>:report&&<>
+      <p>파일에 포함된 글 {report.count}건 · 노출 {report.impressions.toLocaleString()}회 · 클릭 {report.clicks.toLocaleString()}회 · 클릭률 {report.impressions?(100*report.clicks/report.impressions).toFixed(2)+'%':'—'}</p>
+      <h3>노출됐지만 클릭이 없는 글 (노출순 최대 10건)</h3>
+      <ol>{report.review.map((r,i)=><li key={i}><a href={r.url} target="_blank" rel="noreferrer">{new URL(r.url).pathname}</a> · {r.impressions}회</li>)}</ol>
+      <p>파일에 없는 글의 색인 여부는 Search Console의 URL 검사에서 확인하세요.</p>
+    </>}
+  </details>;
+}
+
+function suggestSlug(p){
+  const model=String(p.model||p.name).normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  return model?model.slice(0,90).replace(/-$/,'')+'-buying-guide':'';
+}
 const empty={slug:'',productId:'',title:'',summary:'',body:'',images:[],revision:0,published:false};
 async function api(url,options){
   const res=await fetch(url,options),data=await res.json();
@@ -51,21 +76,21 @@ export default function GuideEditor(){
     set({...g,productId:p.id,published:!!g.published});productSet(p);
   });}
   function choose(id){if(id)run(async()=>{
-    const p=await getProduct(id);productSet(p);patch({productId:id,images:p.image?[p.image]:[],title:form.title||[p.name,p.model].filter(Boolean).join(' ')+' 제품 안내',slug:form.slug||'guide-'+crypto.randomUUID()});
+    const p=await getProduct(id);productSet(p);patch({productId:id,images:p.image?[p.image]:[],title:form.title||[p.name,p.model].filter(Boolean).join(' ')+' 제품 안내',slug:form.slug||suggestSlug(p)});
   });}
   function store(published){run(async()=>{
     const g=await api('/api/guides/'+encodeURIComponent(form.slug),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...form,published})});
     patch({revision:g.revision,published});refresh(v=>v+1);tell(published?'발행했습니다.':'비공개로 저장했습니다.');
   });}
   const photos=product?.guidePhotos?product.guidePhotos.gallery:[...new Set([product?.image,...(product?.gallery||[])].filter(Boolean))];
-  return <section className="guide-editor"><h1>제품 안내 관리</h1><GuideConnections/><GuideConnections products/><fieldset disabled={busy}><legend>작성한 글</legend>
+  return <section className="guide-editor"><h1>제품 안내 관리</h1><GuideConnections/><GuideConnections products/><SearchPerformance/><fieldset disabled={busy}><legend>작성한 글</legend>
     {rows.map(r=><button key={r.slug} onClick={()=>edit(r.slug)}>{r.published?'공개':'비공개'} · {r.title}</button>)}
     {page>1&&<button onClick={()=>paging(page-1)}>이전</button>}{more&&<button onClick={()=>paging(page+1)}>다음</button>}
     <button onClick={()=>{set(empty);productSet(null);tell('');}}>새 글 작성</button></fieldset>
     <fieldset disabled={busy}><legend>제품과 사진</legend><label>제품명 또는 모델명 검색<input value={q} onChange={e=>search(e.target.value)}/></label><label>등록 제품 선택<select value={form.productId} onChange={e=>choose(e.target.value)}><option value="">선택하세요</option>{product&&!products.some(p=>p.id===product.id)&&<option value={product.id}>{product.name} {product.model}</option>}{products.map(p=><option key={p.id} value={p.id}>{p.name} · {p.model}</option>)}</select></label>
     {photos.length>0&&<p>사진을 2~4장 선택하면 클릭한 순서로 표시합니다. 첫 사진은 대표 이미지입니다. 선택이 2장 미만이면 갤러리 사진을 자동으로 보완합니다.</p>}
     <div className="guide-photos">{photos.map(url=><label key={url}><img src={url} alt={product.name}/><span><input type="checkbox" checked={form.images.includes(url)} disabled={form.images.length>=4&&!form.images.includes(url)} onChange={()=>patch({images:form.images.includes(url)?form.images.filter(x=>x!==url):[...form.images,url]})}/> {form.images.includes(url)?form.images.indexOf(url)+1:'선택'}</span></label>)}</div></fieldset>
-    <fieldset disabled={busy}><legend>글 편집</legend><label>글 주소 (/guide/ 뒤에 표시)<input value={form.slug} disabled={form.revision>0} onChange={e=>patch({slug:e.target.value})}/></label>
+    <fieldset disabled={busy}><legend>글 편집</legend><label>글 주소 (/guide/ 뒤에 표시, 예시 sungdomc-sp-1100-installation)<input value={form.slug} disabled={form.revision>0} onChange={e=>patch({slug:e.target.value})}/></label>
     <label>제목<input maxLength={200} value={form.title} onChange={e=>patch({title:e.target.value})}/></label><label>요약<textarea maxLength={500} value={form.summary} onChange={e=>patch({summary:e.target.value})}/></label>
     <label>본문 (빈 줄로 문단 구분, 소제목은 ## 으로 시작)<textarea rows="14" maxLength={60000} value={form.body} onChange={e=>patch({body:e.target.value})}/></label>
     <details><summary>글 미리보기</summary><article><h2>{form.title}</h2><p>{form.summary}</p><strong>{product?.name} {product?.model}</strong>
