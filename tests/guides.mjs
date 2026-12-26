@@ -40,11 +40,39 @@ sqlite.prepare('UPDATE mm_guide_connections SET expires_at=? WHERE id=?').run(Da
 assert.equal((await (await localStatus()).json()).state,'active');
 assert.equal((await get(ctx('/api/guides?admin=1',[],{headers:localHeaders}))).status,200);
 assert.equal((await write({...draft,published:true},localToken)).status,200);
+import {onRequestGet as downloadPhoto} from '../functions/api/guide-photo.js';
+const filename='2f76a337-0c41-6468-701c-757e1492ea86.webp',photoPath='/media/'+filename;
+let storageReads=0;
+const download=(headers=localHeaders,name=filename)=>downloadPhoto({
+  request:new Request('https://medicalmarket.co.kr/api/guide-photo?slug=v7&name='+encodeURIComponent(name),{headers}),
+  env:{DB,MEDIA:{async get(key){storageReads++;assert.equal(key,'product-images/'+filename);return {body:'test'}}}}
+});
+sqlite.exec('SAVEPOINT photo');
+sqlite.prepare("UPDATE mm_products SET payload=json_set(payload,'$.image',?)").run(photoPath);
+assert.equal((await download()).status,404);
+sqlite.prepare('UPDATE mm_guides SET images=?').run(JSON.stringify([photoPath]));
+assert.equal((await download({})).status,403);
+assert.equal((await download({Authorization:'Bearer mm_product_'+'a'.repeat(64)})).status,403);
+assert.equal((await download(localHeaders,'../'+filename)).status,404);
+for(const flag of ['mm_products SET deleted=1','mm_products SET published=0','mm_guides SET published=0']){
+  sqlite.exec('SAVEPOINT hidden; UPDATE '+flag);
+  assert.equal((await download()).status,404);
+  sqlite.exec('ROLLBACK TO hidden; RELEASE hidden');
+}
+assert.equal(storageReads,0);
+const downloaded=await download();
+assert.equal(downloaded.status,200);
+assert.equal(downloaded.headers.get('content-type'),'image/webp');
+assert.match(downloaded.headers.get('cache-control'),/no-store/);
+assert.equal(storageReads,1);
+sqlite.exec('ROLLBACK TO photo; RELEASE photo');
+console.log('Photo visibility, auth, storage isolation passed');
 const listedConnections=await (await listConnections(ctx('/api/guide-connections',[],{headers:admin}))).json();
 assert.equal(listedConnections.connections[0].id,id);
 assert.equal('token_hash' in listedConnections.connections[0],false);
 assert.equal((await manage('revoke')).status,200);
 assert.equal((await (await localStatus()).json()).state,'revoked');
+assert.equal((await download()).status,403);
 assert.equal((await write(draft,localToken)).status,403);
 sqlite.exec('DELETE FROM mm_guides');
 assert.equal((await write(draft,'wrong')).status,403);
